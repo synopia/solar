@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>3D Solar System — Pure JS</title>
+    <style>
+        html, body { margin:0; padding:0; overflow:hidden; background:#000; font-family:Arial, sans-serif; }
+        canvas { display:block; cursor:grab; }
+        #ui {
+            position:fixed; top:12px; left:12px; color:#ccc; z-index:10;
+            background:rgba(10,10,25,.7); padding:12px 16px; border-radius:10px;
+            border:1px solid rgba(255,255,255,.15); font-size:13px; user-select:none;
+        }
+        #ui h1 { font-size:15px; margin:0 0 8px; color:#fff; }
+        #ui label { display:block; margin-top:6px; }
+        #ui input[type=range] { width:160px; vertical-align:middle; }
+        button { background:#223; color:#fff; border:1px solid #557; border-radius:6px;
+            padding:4px 10px; cursor:pointer; margin-top:8px; }
+        #hint { position:fixed; bottom:10px; left:12px; color:#667; font-size:12px; z-index:10; }
+    </style>
+</head>
+<body>
+<div id="ui">
+    <h1>Solar System</h1>
+    <label>Speed <input id="speed" type="range" min="0" max="10" step="0.1" value="1"></label>
+    <label>Zoom <input id="zoom" type="range" min="0.4" max="3" step="0.05" value="1"></label>
+    <button id="pause">Pause</button>
+    <button id="labels">Labels: ON</button>
+</div>
+<div id="hint">Drag to rotate &nbsp;•&nbsp; Scroll to zoom</div>
+<canvas id="c"></canvas>
+
+<script>
+    "use strict";
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    let W, H;
+    function resize(){ W = canvas.width = innerWidth; H = canvas.height = innerHeight; }
+    addEventListener("resize", resize); resize();
+
+    /* ---------------- Data (not to scale — compressed for visibility) ---------------- */
+    const SUN = { name:"Sun", r:26, color:"#ffcc33" };
+
+    const PLANETS = [
+        { name:"Mercury", r:3.2, dist:60,  period:0.24, tilt:0.12, color:"#b5a7a7", moons:[] },
+        { name:"Venus",   r:5.5, dist:85,  period:0.62, tilt:0.06, color:"#e6c479", moons:[] },
+        { name:"Earth",   r:6,   dist:115, period:1.0,  tilt:0.0,  color:"#4d8fdd",
+            moons:[ {name:"Moon", r:1.8, dist:12, period:0.075, color:"#cfcfcf"} ] },
+        { name:"Mars",    r:4.2, dist:150, period:1.88, tilt:0.03, color:"#d1603d",
+            moons:[ {name:"Phobos", r:1.1, dist:9,  period:0.02, color:"#9a8877"},
+                {name:"Deimos", r:0.9, dist:13, period:0.03, color:"#8a7a6a"} ] },
+        { name:"Jupiter", r:15,  dist:215, period:11.9, tilt:0.02, color:"#d8a56c",
+            moons:[ {name:"Io",       r:1.8, dist:23, period:0.05, color:"#e8d060"},
+                {name:"Europa",   r:1.6, dist:28, period:0.097,color:"#c9b89a"},
+                {name:"Ganymede", r:2.4, dist:34, period:0.19, color:"#a89880"},
+                {name:"Callisto", r:2.2, dist:41, period:0.46, color:"#7a6f65"} ] },
+        { name:"Saturn",  r:12.5,dist:285, period:29.5, tilt:0.04, color:"#e0c98f", rings:true,
+            moons:[ {name:"Titan", r:2.3, dist:32, period:0.044, color:"#d8a05a"} ] },
+        { name:"Uranus",  r:8.5, dist:350, period:84,  tilt:0.02, color:"#8fd3dd",
+            moons:[ {name:"Titania", r:1.4, dist:18, period:0.024, color:"#b0b8c0"} ] },
+        { name:"Neptune", r:8.2, dist:410, period:165, tilt:0.03, color:"#4666e0",
+            moons:[ {name:"Triton", r:1.7, dist:18, period:0.016, color:"#c0c8d8"} ] },
+    ];
+
+    // random start angles so planets aren't lined up
+    PLANETS.forEach(p => {
+        p.angle = Math.random()*Math.PI*2;
+        p.moons.forEach(m => m.angle = Math.random()*Math.PI*2);
+    });
+
+    /* ---------------- Star background ---------------- */
+    const stars = [];
+    for (let i=0;i<400;i++){
+        stars.push({ x:Math.random(), y:Math.random(), b:Math.random()*0.7+0.3, tw:Math.random()*Math.PI*2 });
+    }
+
+    /* ---------------- Camera ---------------- */
+    let camYaw = 0.5, camPitch = 0.45, zoom = 1, paused = false, speedMul = 1, showLabels = true;
+
+    function project(x, y, z){
+        // rotate around Y (yaw)
+        const cy = Math.cos(camYaw), sy = Math.sin(camYaw);
+        let x1 = x*cy - z*sy, z1 = x*sy + z*cy;
+        // rotate around X (pitch)
+        const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
+        let y1 = y*cp - z1*sp, z2 = y*sp + z1*cp;
+        // perspective
+        const camDist = 900;
+        const depth = camDist + z2;
+        if (depth < 40) return null;
+        const s = (camDist / depth) * zoom;
+        return { x: W/2 + x1*s, y: H/2 + y1*s, scale: s, z: z2 };
+    }
+
+    /* ---------------- Drawing helpers ---------------- */
+    function drawOrbit(dist, tilt, cx=0, cz=0){
+        ctx.beginPath();
+        let started = false;
+        for (let a=0; a<=Math.PI*2+0.05; a+=Math.PI/40){
+            const x = cx + Math.cos(a)*dist;
+            const z = cz + Math.sin(a)*dist;
+            const y = Math.sin(a)*dist*tilt;
+            const p = project(x,y,z);
+            if (!p){ started=false; continue; }
+            if (!started){ ctx.moveTo(p.x,p.y); started=true; }
+            else ctx.lineTo(p.x,p.y);
+        }
+        ctx.strokeStyle = "rgba(255,255,255,0.12)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+    }
+
+    function drawBody(px, py, r, color, glow){
+        if (glow){
+            const g = ctx.createRadialGradient(px,py,0, px,py, r*6);
+            g.addColorStop(0, "rgba(255,220,120,0.9)");
+            g.addColorStop(0.25,"rgba(255,160,40,0.35)");
+            g.addColorStop(1, "rgba(255,120,0,0)");
+            ctx.fillStyle = g;
+            ctx.beginPath(); ctx.arc(px,py,r*6,0,Math.PI*2); ctx.fill();
+        }
+        // sphere shading: light comes from sun (screen center-ish)
+        const dx = W/2 - px, dy = H/2 - py;
+        const len = Math.hypot(dx,dy) || 1;
+        const ox = dx/len * r*0.45, oy = dy/len * r*0.45;
+        const g2 = ctx.createRadialGradient(px+ox, py+oy, r*0.1, px, py, r);
+        g2.addColorStop(0, lighten(color, 40));
+        g2.addColorStop(0.6, color);
+        g2.addColorStop(1, shade(color, 70));
+        ctx.fillStyle = g2;
+        ctx.beginPath(); ctx.arc(px,py,r,0,Math.PI*2); ctx.fill();
+    }
+
+    function hexToRgb(h){ const n=parseInt(h.slice(1),16); return [n>>16&255, n>>8&255, n&255]; }
+    function lighten(h,amt){ const [r,g,b]=hexToRgb(h); return `rgb(${Math.min(255,r+amt)},${Math.min(255,g+amt)},${Math.min(255,b+amt)})`; }
+    function shade(h,amt){ const [r,g,b]=hexToRgb(h); return `rgb(${Math.max(0,r-amt)},${Math.max(0,g-amt)},${Math.max(0,b-amt)})`; }
+
+    /* ---------------- Main loop ---------------- */
+    let last = performance.now();
+
+    function frame(now){
+        const dt = Math.min((now-last)/1000, 0.05);
+        last = now;
+
+        // background
+        ctx.fillStyle = "#02020a";
+        ctx.fillRect(0,0,W,H);
+        for (const s of stars){
+            const tw = 0.6 + 0.4*Math.sin(now*0.001 + s.tw);
+            ctx.fillStyle = `rgba(255,255,255,${s.b*tw})`;
+            ctx.fillRect(s.x*W, s.y*H, 1.3, 1.3);
+        }
+
+        // update angles
+        if (!paused){
+            const baseSpeed = 0.4; // Earth = 0.4 rad/sec * speedMul
+            for (const p of PLANETS){
+                p.angle += (baseSpeed / p.period) * speedMul * dt;
+                for (const m of p.moons) m.angle += (baseSpeed / m.period) * speedMul * dt * 0.6;
+            }
+        }
+
+        // orbit paths
+        for (const p of PLANETS) drawOrbit(p.dist, p.tilt);
+
+        // collect all bodies with projected positions for depth sorting
+        const items = [];
+
+        // Sun
+        const sunP = project(0,0,0);
+        if (sunP) items.push({ type:"sun", p:sunP, r:SUN.r });
+
+        for (const p of PLANETS){
+            const x = Math.cos(p.angle)*p.dist;
+            const z = Math.sin(p.angle)*p.dist;
+            const y = Math.sin(p.angle)*p.dist*p.tilt;
+            const pr = project(x,y,z);
+            if (pr) items.push({ type:"planet", p:pr, r:p.r, data:p, wx:x, wy:y, wz:z });
+
+            for (const m of p.moons){
+                const mx = x + Math.cos(m.angle)*m.dist;
+                const mz = z + Math.sin(m.angle)*m.dist;
+                const my = y + Math.sin(m.angle)*m.dist*0.2;
+                const mp = project(mx,my,mz);
+                if (mp) items.push({ type:"moon", p:mp, r:m.r, data:m });
+            }
+        }
+
+        // painter's algorithm: farthest first (largest z = closest? our z2: bigger = closer to camera)
+        items.sort((a,b) => a.p.z - b.p.z);
+
+        for (const it of items){
+            const rr = Math.max(it.r * it.p.scale, 0.6);
+            if (it.type === "sun"){
+                drawBody(it.p.x, it.p.y, rr, SUN.color, true);
+                if (showLabels){
+                    ctx.fillStyle = "rgba(255,220,120,0.9)";
+                    ctx.font = "12px Arial";
+                    ctx.fillText("Sun", it.p.x + rr + 4, it.p.y - rr);
+                }
+            } else if (it.type === "planet"){
+                const d = it.data;
+                // Saturn's rings (back half drawn before body is approximated by drawing ring after — simple version)
+                drawBody(it.p.x, it.p.y, rr, d.color, false);
+                if (d.rings){
+                    ctx.save();
+                    ctx.strokeStyle = "rgba(220,200,160,0.55)";
+                    ctx.lineWidth = Math.max(rr*0.35, 1.5);
+                    ctx.beginPath();
+                    ctx.ellipse(it.p.x, it.p.y, rr*2, rr*0.55, -0.3, 0, Math.PI*2);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+                if (showLabels){
+                    ctx.fillStyle = "rgba(255,255,255,0.75)";
+                    ctx.font = "11px Arial";
+                    ctx.fillText(d.name, it.p.x + rr + 3, it.p.y - rr - 1);
+                }
+            } else {
+                drawBody(it.p.x, it.p.y, rr, it.data.color, false);
+                if (showLabels && rr > 2){
+                    ctx.fillStyle = "rgba(255,255,255,0.4)";
+                    ctx.font = "9px Arial";
+                    ctx.fillText(it.data.name, it.p.x + rr + 2, it.p.y - rr);
+                }
+            }
+        }
+
+        requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+
+    /* ---------------- Interaction ---------------- */
+    let dragging = false, lastX, lastY;
+    canvas.addEventListener("mousedown", e => { dragging = true; lastX=e.clientX; lastY=e.clientY; canvas.style.cursor="grabbing"; });
+    addEventListener("mouseup", () => { dragging=false; canvas.style.cursor="grab"; });
+    addEventListener("mousemove", e => {
+        if (!dragging) return;
+        camYaw   += (e.clientX - lastX) * 0.006;
+        camPitch += (e.clientY - lastY) * 0.006;
+        camPitch = Math.max(-1.5, Math.min(1.5, camPitch));
+        lastX = e.clientX; lastY = e.clientY;
+    });
+    canvas.addEventListener("wheel", e => {
+        e.preventDefault();
+        zoom = Math.max(0.3, Math.min(4, zoom * (e.deltaY < 0 ? 1.1 : 0.9)));
+        document.getElementById("zoom").value = Math.min(3, Math.max(0.4, zoom));
+    }, { passive:false });
+
+    // touch support
+    canvas.addEventListener("touchstart", e => { dragging=true; lastX=e.touches[0].clientX; lastY=e.touches[0].clientY; });
+    canvas.addEventListener("touchmove", e => {
+        if (!dragging) return;
+        camYaw   += (e.touches[0].clientX - lastX)*0.006;
+        camPitch += (e.touches[0].clientY - lastY)*0.006;
+        camPitch = Math.max(-1.5, Math.min(1.5, camPitch));
+        lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+        e.preventDefault();
+    }, { passive:false });
+    canvas.addEventListener("touchend", () => dragging=false);
+
+    /* ---------------- UI ---------------- */
+    document.getElementById("speed").addEventListener("input", e => speedMul = +e.target.value);
+    document.getElementById("zoom").addEventListener("input", e => zoom = +e.target.value);
+    document.getElementById("pause").addEventListener("click", e => {
+        paused = !paused;
+        e.target.textContent = paused ? "Resume" : "Pause";
+    });
+    document.getElementById("labels").addEventListener("click", e => {
+        showLabels = !showLabels;
+        e.target.textContent = "Labels: " + (showLabels ? "ON" : "OFF");
+    });
+</script>
+</body>
+</html>

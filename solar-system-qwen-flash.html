@@ -1,0 +1,923 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>3D Solar System Simulation</title>
+    <style>
+        html, body {
+            margin: 0;
+            height: 100%;
+            overflow: hidden;
+            background: #05070d;
+            color: #dbe7ff;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            touch-action: none;
+            cursor: grab;
+        }
+
+        #ui {
+            position: fixed;
+            top: 12px;
+            left: 12px;
+            width: 260px;
+            max-width: calc(100vw - 24px);
+            padding: 12px;
+            border: 1px solid rgba(255, 255, 255, .12);
+            border-radius: 12px;
+            background: rgba(10, 15, 25, .72);
+            -webkit-backdrop-filter: blur(8px);
+            backdrop-filter: blur(8px);
+            font-size: 13px;
+            z-index: 10;
+        }
+
+        #ui h1 {
+            margin: 0 0 8px;
+            font-size: 15px;
+            font-weight: 700;
+        }
+
+        .row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin: 7px 0;
+        }
+
+        .row label {
+            flex: 1;
+        }
+
+        .row output {
+            min-width: 52px;
+            text-align: right;
+            color: #9ec3ff;
+            font-variant-numeric: tabular-nums;
+        }
+
+        input[type=range] {
+            width: 110px;
+            accent-color: #6ea8ff;
+        }
+
+        button {
+            border: 1px solid rgba(255, 255, 255, .18);
+            background: rgba(255, 255, 255, .08);
+            color: #dbe7ff;
+            padding: 6px 9px;
+            border-radius: 8px;
+            cursor: pointer;
+            font: inherit;
+        }
+
+        button:hover {
+            background: rgba(255, 255, 255, .14);
+        }
+
+        .checks {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px 10px;
+            margin-top: 8px;
+        }
+
+        .checks label {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        #info {
+            position: fixed;
+            left: 12px;
+            bottom: 12px;
+            max-width: 320px;
+            padding: 10px 12px;
+            border: 1px solid rgba(255, 255, 255, .12);
+            border-radius: 12px;
+            background: rgba(10, 15, 25, .72);
+            -webkit-backdrop-filter: blur(8px);
+            backdrop-filter: blur(8px);
+            font-size: 13px;
+            line-height: 1.35;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        #info strong {
+            color: #fff;
+        }
+
+        .fact {
+            color: #9ec3ff;
+        }
+
+        #help {
+            position: fixed;
+            right: 12px;
+            bottom: 12px;
+            color: rgba(255, 255, 255, .55);
+            font-size: 12px;
+            text-align: right;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        @media (max-width: 600px) {
+            #ui {
+                width: 210px;
+                font-size: 12px;
+            }
+            #help {
+                display: none;
+            }
+        }
+    </style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div id="ui">
+    <h1>Solar System 3D</h1>
+
+    <div class="row">
+        <button id="playBtn">Pause</button>
+        <button id="resetBtn">Reset camera</button>
+    </div>
+
+    <div class="row">
+        <label for="speed">Speed</label>
+        <input id="speed" type="range" min="0" max="1" step="0.01" value="0.06">
+        <output id="speedOut">0.06 sim yr/s</output>
+    </div>
+
+    <div class="row">
+        <label for="zoom">Zoom</label>
+        <input id="zoom" type="range" min="300" max="1800" step="10" value="650">
+        <output id="zoomOut">650</output>
+    </div>
+
+    <div class="row">
+        <label>Time</label>
+        <output id="timeOut">0.00 sim yr</output>
+    </div>
+
+    <div class="checks">
+        <label><input id="orbits" type="checkbox" checked>Orbits</label>
+        <label><input id="labels" type="checkbox" checked>Labels</label>
+        <label><input id="moons" type="checkbox" checked>Moons</label>
+        <label><input id="rings" type="checkbox" checked>Rings</label>
+        <label><input id="stars" type="checkbox" checked>Stars</label>
+    </div>
+</div>
+
+<div id="info">Click a body for details.</div>
+<div id="help">Drag to rotate • Scroll to zoom • Click a body to focus</div>
+
+<script>
+    // Vanilla JavaScript + Canvas 2D.
+    // 3D positions are computed manually and projected with a simple perspective camera.
+
+    const canvas = document.getElementById('scene');
+    const ctx = canvas.getContext('2d', { alpha: false });
+
+    let W, H, cx, cy, dpr, bgGrad;
+
+    function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = Math.floor(window.innerWidth * dpr);
+        H = Math.floor(window.innerHeight * dpr);
+
+        canvas.width = W;
+        canvas.height = H;
+        canvas.style.width = window.innerWidth + 'px';
+        canvas.style.height = window.innerHeight + 'px';
+
+        cx = W / 2;
+        cy = H / 2;
+
+        bgGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.75);
+        bgGrad.addColorStop(0, '#0b1122');
+        bgGrad.addColorStop(1, '#020408');
+    }
+
+    window.addEventListener('resize', resize);
+    resize();
+
+    // Camera state.
+    let yaw = 0.6;
+    let pitch = 0.35;
+    let dist = 650;
+
+    const MIN_DIST = 300;
+    const MAX_DIST = 1800;
+
+    let camCyaw = 1;
+    let camSyaw = 0;
+    let camCp = 1;
+    let camSp = 0;
+    let camFocal = 1;
+
+    // Camera target. Usually the Sun, but clicking a body focuses the camera there.
+    let targetX = 0;
+    let targetY = 0;
+    let targetZ = 0;
+
+    function updateCameraProjection() {
+        camCyaw = Math.cos(yaw);
+        camSyaw = Math.sin(yaw);
+        camCp = Math.cos(pitch);
+        camSp = Math.sin(pitch);
+        camFocal = Math.min(W, H) * 0.5;
+    }
+
+    function project(pos) {
+        const dx = pos.x - targetX;
+        const dy = pos.y - targetY;
+        const dz = pos.z - targetZ;
+
+        // Rotate around Y, then around X.
+        const x = dx * camCyaw - dz * camSyaw;
+        const z1 = dx * camSyaw + dz * camCyaw;
+        const y = dy * camCp - z1 * camSp;
+        const z = dy * camSp + z1 * camCp + dist;
+
+        if (z <= 1) return null;
+
+        const s = camFocal / z;
+        return {
+            x: cx + x * s,
+            y: cy - y * s,
+            scale: s,
+            z: z
+        };
+    }
+
+    function hexToRgb(hex) {
+        const h = hex.replace('#', '');
+        return [
+            parseInt(h.substring(0, 2), 16),
+            parseInt(h.substring(2, 4), 16),
+            parseInt(h.substring(4, 6), 16)
+        ];
+    }
+
+    // Display sizes/distances are exaggerated for visibility.
+    // Real orbital periods are compressed with sqrt() so outer planets move visibly.
+    const bodies = [
+        {
+            name: 'Sun', type: 'Star', parent: null, orbit: 0, period: 0,
+            radius: 17, color: '#ffcf4d', light: '#fff6c8', dark: '#ff8f1f',
+            phase: 0, inclination: 0, realRadiusKm: 696340,
+            fact: "Contains 99.86% of the Solar System's mass."
+        },
+        {
+            name: 'Mercury', type: 'Planet', parent: 'Sun', orbit: 32, period: 0.2408,
+            radius: 2.2, color: '#a39387', light: '#d7c8bc', dark: '#4b423c',
+            phase: 0.8, inclination: 0.122, realRadiusKm: 2440, realOrbitAU: 0.387, realPeriodDays: 88,
+            fact: "The smallest planet and closest to the Sun."
+        },
+        {
+            name: 'Venus', type: 'Planet', parent: 'Sun', orbit: 47, period: 0.615,
+            radius: 3.4, color: '#d8b48a', light: '#ffe8c5', dark: '#6b5131',
+            phase: 2.1, inclination: 0.059, realRadiusKm: 6052, realOrbitAU: 0.723, realPeriodDays: 225,
+            fact: "The hottest planet, with thick clouds of sulfuric acid."
+        },
+        {
+            name: 'Earth', type: 'Planet', parent: 'Sun', orbit: 63, period: 1,
+            radius: 3.6, color: '#3f8ed0', light: '#aee7ff', dark: '#123a5e',
+            phase: 0, inclination: 0, realRadiusKm: 6371, realOrbitAU: 1, realPeriodDays: 365.25,
+            fact: "The only known world with life."
+        },
+        {
+            name: 'Moon', type: 'Moon', parent: 'Earth', orbit: 8, period: 0.0748,
+            radius: 1.25, color: '#cfcfcf', light: '#f4f4f4', dark: '#5a5a5a',
+            phase: 0.3, inclination: 0.09, realRadiusKm: 1737, realPeriodDays: 27.3,
+            fact: "Earth's only natural satellite."
+        },
+        {
+            name: 'Mars', type: 'Planet', parent: 'Sun', orbit: 84, period: 1.881,
+            radius: 2.9, color: '#c8553d', light: '#ff9a77', dark: '#572015',
+            phase: 1.7, inclination: 0.032, realRadiusKm: 3390, realOrbitAU: 1.524, realPeriodDays: 687,
+            fact: "The Red Planet, home to the tallest volcano in the Solar System."
+        },
+        {
+            name: 'Phobos', type: 'Moon', parent: 'Mars', orbit: 5.6, period: 0.000874,
+            radius: 0.85, color: '#9a8f83', light: '#d4c9bc', dark: '#423a33',
+            phase: 0.9, inclination: 0.06, realRadiusKm: 11, realPeriodDays: 0.319,
+            fact: "Mars' larger moon, spiraling slowly inward."
+        },
+        {
+            name: 'Deimos', type: 'Moon', parent: 'Mars', orbit: 7.4, period: 0.00346,
+            radius: 0.75, color: '#a79c8f', light: '#dfd4c7', dark: '#474038',
+            phase: 2.4, inclination: 0.04, realRadiusKm: 6, realPeriodDays: 1.26,
+            fact: "The smaller of Mars' two moons."
+        },
+        {
+            name: 'Jupiter', type: 'Planet', parent: 'Sun', orbit: 128, period: 11.86,
+            radius: 9.2, color: '#d9b48b', light: '#ffe3c0', dark: '#5c432b',
+            phase: 3.4, inclination: 0.023, realRadiusKm: 69911, realOrbitAU: 5.203, realPeriodDays: 4333,
+            fact: "The largest planet; its Great Red Spot is a giant storm."
+        },
+        {
+            name: 'Io', type: 'Moon', parent: 'Jupiter', orbit: 12, period: 0.00485,
+            radius: 1.35, color: '#e2c74f', light: '#fff0a6', dark: '#5d4c12',
+            phase: 0.1, inclination: 0.01, realRadiusKm: 1821, realPeriodDays: 1.77,
+            fact: "The most volcanically active body known."
+        },
+        {
+            name: 'Europa', type: 'Moon', parent: 'Jupiter', orbit: 15, period: 0.00972,
+            radius: 1.25, color: '#cfc1a1', light: '#fff1d8', dark: '#554a38',
+            phase: 1.8, inclination: 0.02, realRadiusKm: 1561, realPeriodDays: 3.55,
+            fact: "Likely has a subsurface ocean."
+        },
+        {
+            name: 'Ganymede', type: 'Moon', parent: 'Jupiter', orbit: 19, period: 0.0196,
+            radius: 1.55, color: '#b8ad9c', light: '#e8dfd2', dark: '#4d453c',
+            phase: 4.2, inclination: 0.015, realRadiusKm: 2634, realPeriodDays: 7.15,
+            fact: "The largest moon in the Solar System."
+        },
+        {
+            name: 'Callisto', type: 'Moon', parent: 'Jupiter', orbit: 24, period: 0.0458,
+            radius: 1.45, color: '#8f857a', light: '#c7bdb1', dark: '#39332c',
+            phase: 5.1, inclination: 0.02, realRadiusKm: 2410, realPeriodDays: 16.69,
+            fact: "One of the most heavily cratered objects known."
+        },
+        {
+            name: 'Saturn', type: 'Planet', parent: 'Sun', orbit: 172, period: 29.46,
+            radius: 8.0, color: '#e8d5a4', light: '#fff3cf', dark: '#6a5630',
+            phase: 5.8, inclination: 0.043, realRadiusKm: 58232, realOrbitAU: 9.537, realPeriodDays: 10759,
+            rings: true, ringRadii: [10.5, 12.5, 14.8], ringTilt: 0.47, ringColor: '230,210,160',
+            fact: "Famous for its spectacular icy ring system."
+        },
+        {
+            name: 'Titan', type: 'Moon', parent: 'Saturn', orbit: 22, period: 0.0437,
+            radius: 1.6, color: '#d3a45f', light: '#ffd79a', dark: '#5a3f1e',
+            phase: 0.7, inclination: 0.05, realRadiusKm: 2575, realPeriodDays: 15.95,
+            fact: "The only moon with a dense atmosphere."
+        },
+        {
+            name: 'Uranus', type: 'Planet', parent: 'Sun', orbit: 216, period: 84.01,
+            radius: 5.7, color: '#a7d9de', light: '#d9ffff', dark: '#31565c',
+            phase: 2.2, inclination: 0.013, realRadiusKm: 25362, realOrbitAU: 19.19, realPeriodDays: 30687,
+            rings: true, ringRadii: [7.5, 9.0], ringTilt: 1.2, ringColor: '180,220,230',
+            fact: "Rotates on its side, with an axial tilt of about 98°."
+        },
+        {
+            name: 'Titania', type: 'Moon', parent: 'Uranus', orbit: 11, period: 0.0239,
+            radius: 1.2, color: '#b9c8c4', light: '#e8f4f1', dark: '#495553',
+            phase: 1.2, inclination: 0.04, realRadiusKm: 789, realPeriodDays: 8.71,
+            fact: "The largest moon of Uranus."
+        },
+        {
+            name: 'Neptune', type: 'Planet', parent: 'Sun', orbit: 256, period: 164.8,
+            radius: 5.5, color: '#4b70dd', light: '#9fc1ff', dark: '#182a5c',
+            phase: 4.7, inclination: 0.031, realRadiusKm: 24622, realOrbitAU: 30.07, realPeriodDays: 60190,
+            fact: "The windiest planet, with supersonic storms."
+        },
+        {
+            name: 'Triton', type: 'Moon', parent: 'Neptune', orbit: 12, period: -0.0161,
+            radius: 1.35, color: '#c8cdd6', light: '#f0f4ff', dark: '#4b515c',
+            phase: 2.9, inclination: 0.08, realRadiusKm: 1353, realPeriodDays: 5.88,
+            fact: "Orbits Neptune backward, likely a captured object."
+        },
+        {
+            name: 'Pluto', type: 'Dwarf planet', parent: 'Sun', orbit: 285, period: 248.0,
+            radius: 1.9, color: '#cbb69e', light: '#f0e2d2', dark: '#5b4e41',
+            phase: 1.1, inclination: 0.30, realRadiusKm: 1188, realOrbitAU: 39.48, realPeriodDays: 90560,
+            fact: "A dwarf planet in the Kuiper Belt."
+        }
+    ];
+
+    const byName = {};
+    for (const b of bodies) {
+        byName[b.name] = b;
+        b.rgb = hexToRgb(b.color);
+
+        // Compressed simulation period: keeps order but makes outer bodies visible.
+        b.simPeriod = b.period
+            ? (b.period < 0 ? -1 : 1) * Math.max(0.05, Math.sqrt(Math.abs(b.period)))
+            : 0;
+    }
+
+    const stars = [];
+    for (let i = 0; i < 280; i++) {
+        const u = Math.random() * 2 - 1;
+        const theta = Math.random() * Math.PI * 2;
+        const r = 1200 + Math.random() * 900;
+        const s = Math.sqrt(1 - u * u);
+
+        stars.push({
+            x: r * s * Math.cos(theta),
+            y: r * u,
+            z: r * s * Math.sin(theta),
+            b: 0.25 + Math.random() * 0.75
+        });
+    }
+
+    let playing = true;
+    let speed = 0.06;
+    let simTime = 0;
+
+    let showOrbits = true;
+    let showLabels = true;
+    let showMoons = true;
+    let showRings = true;
+    let showStars = true;
+
+    let selected = null;
+    let lastItems = [];
+
+    const playBtn = document.getElementById('playBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const speedInput = document.getElementById('speed');
+    const speedOut = document.getElementById('speedOut');
+    const zoomInput = document.getElementById('zoom');
+    const zoomOut = document.getElementById('zoomOut');
+    const timeOut = document.getElementById('timeOut');
+
+    const orbitsInput = document.getElementById('orbits');
+    const labelsInput = document.getElementById('labels');
+    const moonsInput = document.getElementById('moons');
+    const ringsInput = document.getElementById('rings');
+    const starsInput = document.getElementById('stars');
+
+    const info = document.getElementById('info');
+
+    function updateInfo() {
+        if (!selected) {
+            info.innerHTML = 'Click a body for details.';
+            return;
+        }
+
+        const b = selected;
+        let html = `<strong>${b.name}</strong> — ${b.type}<br>`;
+
+        if (b.parent) html += `Orbits ${b.parent}<br>`;
+        if (b.realRadiusKm) html += `Diameter: ${(b.realRadiusKm * 2).toLocaleString()} km<br>`;
+        if (b.realOrbitAU) html += `Orbit: ${b.realOrbitAU} AU<br>`;
+        if (b.realPeriodDays !== undefined) html += `Period: ${b.realPeriodDays} days<br>`;
+        if (b.fact) html += `<span class="fact">${b.fact}</span>`;
+
+        info.innerHTML = html;
+    }
+
+    function computePositions(t) {
+        for (const b of bodies) {
+            if (!b.simPeriod) {
+                b.pos = { x: 0, y: 0, z: 0 };
+                continue;
+            }
+
+            const angle = (b.phase || 0) + t * (2 * Math.PI / b.simPeriod);
+            const r = b.orbit;
+
+            let x = r * Math.cos(angle);
+            const z0 = r * Math.sin(angle);
+            const incl = b.inclination || 0;
+
+            let y = z0 * Math.sin(incl);
+            let z = z0 * Math.cos(incl);
+
+            if (b.parent) {
+                const p = byName[b.parent];
+                x += p.pos.x;
+                y += p.pos.y;
+                z += p.pos.z;
+            }
+
+            b.pos = { x, y, z };
+        }
+    }
+
+    function drawStars() {
+        if (!showStars) return;
+
+        ctx.fillStyle = '#fff';
+        for (const s of stars) {
+            const p = project(s);
+            if (!p) continue;
+            if (p.x < -10 || p.y < -10 || p.x > W + 10 || p.y > H + 10) continue;
+
+            const size = Math.max(1 * dpr, Math.min(3 * dpr, 2 * dpr * p.scale * 1.5));
+            ctx.globalAlpha = s.b;
+            ctx.fillRect(p.x, p.y, size, size);
+        }
+
+        ctx.globalAlpha = 1;
+    }
+
+    function drawOrbit(b) {
+        if (!b.orbit) return;
+        if (b.parent && !showMoons) return;
+
+        const center = b.parent ? byName[b.parent].pos : { x: 0, y: 0, z: 0 };
+        const r = b.orbit;
+        const incl = b.inclination || 0;
+        const segs = 100;
+
+        ctx.beginPath();
+        ctx.strokeStyle = `rgba(${b.rgb[0]},${b.rgb[1]},${b.rgb[2]},${b.parent ? 0.12 : 0.18})`;
+        ctx.lineWidth = Math.max(1, dpr);
+        ctx.lineCap = 'butt';
+
+        let started = false;
+
+        for (let i = 0; i <= segs; i++) {
+            const a = i / segs * Math.PI * 2;
+
+            const x = r * Math.cos(a);
+            const z0 = r * Math.sin(a);
+            const y = z0 * Math.sin(incl);
+            const z = z0 * Math.cos(incl);
+
+            const p = project({ x: center.x + x, y: center.y + y, z: center.z + z });
+
+            if (!p) {
+                if (started) {
+                    ctx.stroke();
+                    ctx.beginPath();
+                    started = false;
+                }
+                continue;
+            }
+
+            if (!started) {
+                ctx.moveTo(p.x, p.y);
+                started = true;
+            } else {
+                ctx.lineTo(p.x, p.y);
+            }
+        }
+
+        if (started) ctx.stroke();
+    }
+
+    function drawRings(b, p, front) {
+        if (!showRings || !b.rings) return;
+
+        const tilt = b.ringTilt || 0.45;
+        const radii = b.ringRadii || [b.radius * 1.4, b.radius * 1.8];
+        const alpha = front ? 0.75 : 0.32;
+        const color = b.ringColor || '230,210,160';
+
+        ctx.strokeStyle = `rgba(${color},${alpha})`;
+        ctx.lineWidth = Math.min(8 * dpr, Math.max(1 * dpr, b.radius * 0.2 * p.scale));
+        ctx.lineCap = 'round';
+
+        const segs = 72;
+
+        for (const rr of radii) {
+            ctx.beginPath();
+            let started = false;
+
+            for (let i = 0; i <= segs; i++) {
+                const a = i / segs * Math.PI * 2;
+
+                const x = rr * Math.cos(a);
+                const z0 = rr * Math.sin(a);
+                const y = z0 * Math.sin(tilt);
+                const z = z0 * Math.cos(tilt);
+
+                const q = project({ x: b.pos.x + x, y: b.pos.y + y, z: b.pos.z + z });
+                const isFront = q ? q.z < p.z : false;
+
+                if (q && isFront === front) {
+                    if (!started) {
+                        ctx.moveTo(q.x, q.y);
+                        started = true;
+                    } else {
+                        ctx.lineTo(q.x, q.y);
+                    }
+                } else {
+                    if (started) {
+                        ctx.stroke();
+                        ctx.beginPath();
+                        started = false;
+                    }
+                }
+            }
+
+            if (started) ctx.stroke();
+        }
+    }
+
+    function drawSun(p, r) {
+        const glowR = r * 8;
+
+        const glow = ctx.createRadialGradient(p.x, p.y, r * 0.1, p.x, p.y, glowR);
+        glow.addColorStop(0, 'rgba(255,236,160,0.95)');
+        glow.addColorStop(0.12, 'rgba(255,196,80,0.55)');
+        glow.addColorStop(0.35, 'rgba(255,130,40,0.22)');
+        glow.addColorStop(1, 'rgba(255,90,20,0)');
+
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, glowR, 0, Math.PI * 2);
+        ctx.fill();
+
+        const core = ctx.createRadialGradient(
+            p.x - r * 0.25,
+            p.y - r * 0.25,
+            r * 0.1,
+            p.x,
+            p.y,
+            r
+        );
+        core.addColorStop(0, '#fff8d8');
+        core.addColorStop(0.55, '#ffd75e');
+        core.addColorStop(1, '#ff9624');
+
+        ctx.fillStyle = core;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    function drawSphere(b, p, r, sunProj) {
+        const dx = sunProj.x - p.x;
+        const dy = sunProj.y - p.y;
+        const len = Math.hypot(dx, dy);
+
+        let ox = 0;
+        let oy = 0;
+
+        if (len > 0) {
+            ox = dx / len * r * 0.35;
+            oy = dy / len * r * 0.35;
+        }
+
+        const grad = ctx.createRadialGradient(
+            p.x + ox,
+            p.y + oy,
+            Math.max(0.1, r * 0.1),
+            p.x,
+            p.y,
+            Math.max(1, r)
+        );
+
+        grad.addColorStop(0, b.light);
+        grad.addColorStop(0.62, b.color);
+        grad.addColorStop(1, b.dark);
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(1, r), 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    function drawBody(b, p, r, sunProj) {
+        if (b.rings && showRings) drawRings(b, p, false);
+
+        if (b.name === 'Sun') {
+            drawSun(p, r);
+        } else {
+            drawSphere(b, p, r, sunProj);
+        }
+
+        if (b.rings && showRings) drawRings(b, p, true);
+
+        if (showLabels) {
+            const fontSize = Math.max(11 * dpr, Math.min(17 * dpr, 10 * dpr + r * 0.35));
+            ctx.font = `${fontSize}px system-ui, sans-serif`;
+            ctx.fillStyle = selected === b ? '#fff' : 'rgba(219,231,255,0.78)';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(b.name, p.x + r + 6 * dpr, p.y - r - 6 * dpr);
+        }
+
+        if (selected === b) {
+            ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+            ctx.lineWidth = 2 * dpr;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, r + 4 * dpr, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+    }
+
+    function drawScene(t) {
+        updateCameraProjection();
+        computePositions(t);
+
+        const desired = selected && selected.pos ? selected.pos : { x: 0, y: 0, z: 0 };
+
+        // Smoothly follow the selected body while it moves.
+        targetX += (desired.x - targetX) * 0.12;
+        targetY += (desired.y - targetY) * 0.12;
+        targetZ += (desired.z - targetZ) * 0.12;
+
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, W, H);
+
+        drawStars();
+
+        const sunProj = project({ x: 0, y: 0, z: 0 });
+
+        if (showOrbits) {
+            for (const b of bodies) drawOrbit(b);
+        }
+
+        lastItems = [];
+
+        for (const b of bodies) {
+            if (b.type === 'Moon' && !showMoons) continue;
+
+            const p = project(b.pos);
+            if (!p) continue;
+
+            const r = Math.max(1.5 * dpr, b.radius * p.scale);
+            lastItems.push({ b, p, r });
+        }
+
+        // Draw far objects first, near objects last.
+        lastItems.sort((a, b) => b.p.z - a.p.z);
+
+        if (sunProj) {
+            for (const item of lastItems) {
+                drawBody(item.b, item.p, item.r, sunProj);
+            }
+        }
+    }
+
+    function selectAt(clientX, clientY) {
+        const x = clientX * dpr;
+        const y = clientY * dpr;
+
+        let best = null;
+        let bestDist = Infinity;
+
+        for (const item of lastItems) {
+            const dx = item.p.x - x;
+            const dy = item.p.y - y;
+            const d = Math.hypot(dx, dy);
+            const hit = Math.max(item.r + 8 * dpr, 14 * dpr);
+
+            if (d < hit && d < bestDist) {
+                best = item.b;
+                bestDist = d;
+            }
+        }
+
+        selected = best;
+
+        // Snap camera target immediately when selection changes.
+        if (selected && selected.pos) {
+            targetX = selected.pos.x;
+            targetY = selected.pos.y;
+            targetZ = selected.pos.z;
+        } else {
+            targetX = targetY = targetZ = 0;
+        }
+
+        updateInfo();
+    }
+
+    // Controls.
+    playBtn.addEventListener('click', () => {
+        playing = !playing;
+        playBtn.textContent = playing ? 'Pause' : 'Play';
+    });
+
+    resetBtn.addEventListener('click', () => {
+        yaw = 0.6;
+        pitch = 0.35;
+        dist = 650;
+        targetX = targetY = targetZ = 0;
+
+        zoomInput.value = dist;
+        zoomOut.textContent = Math.round(dist);
+
+        selected = null;
+        updateInfo();
+    });
+
+    speedInput.addEventListener('input', () => {
+        speed = parseFloat(speedInput.value);
+        speedOut.textContent = speed.toFixed(2) + ' sim yr/s';
+    });
+
+    zoomInput.addEventListener('input', () => {
+        dist = parseFloat(zoomInput.value);
+        zoomOut.textContent = Math.round(dist);
+    });
+
+    orbitsInput.addEventListener('change', e => {
+        showOrbits = e.target.checked;
+    });
+
+    labelsInput.addEventListener('change', e => {
+        showLabels = e.target.checked;
+    });
+
+    moonsInput.addEventListener('change', e => {
+        showMoons = e.target.checked;
+        if (!showMoons && selected && selected.type === 'Moon') {
+            selected = null;
+            targetX = targetY = targetZ = 0;
+            updateInfo();
+        }
+    });
+
+    ringsInput.addEventListener('change', e => {
+        showRings = e.target.checked;
+    });
+
+    starsInput.addEventListener('change', e => {
+        showStars = e.target.checked;
+    });
+
+    // Mouse / touch camera controls.
+    let pointerDown = false;
+    let dragMoved = false;
+    let lastX = 0;
+    let lastY = 0;
+    let downX = 0;
+    let downY = 0;
+
+    canvas.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+
+        pointerDown = true;
+        dragMoved = false;
+
+        lastX = e.clientX;
+        lastY = e.clientY;
+        downX = e.clientX;
+        downY = e.clientY;
+
+        canvas.style.cursor = 'grabbing';
+        canvas.setPointerCapture(e.pointerId);
+    });
+
+    canvas.addEventListener('pointermove', e => {
+        if (!pointerDown) return;
+
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+
+        if (Math.hypot(e.clientX - downX, e.clientY - downY) > 4) {
+            dragMoved = true;
+        }
+
+        yaw += dx * 0.005;
+        pitch += dy * 0.005;
+        pitch = Math.max(-1.35, Math.min(1.35, pitch));
+
+        lastX = e.clientX;
+        lastY = e.clientY;
+    });
+
+    canvas.addEventListener('pointerup', e => {
+        if (pointerDown && !dragMoved) {
+            selectAt(e.clientX, e.clientY);
+        }
+
+        pointerDown = false;
+        canvas.style.cursor = 'grab';
+    });
+
+    canvas.addEventListener('pointercancel', () => {
+        pointerDown = false;
+        canvas.style.cursor = 'grab';
+    });
+
+    canvas.addEventListener('wheel', e => {
+        e.preventDefault();
+
+        const delta = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+        const factor = Math.exp(delta * 0.001);
+
+        dist = Math.max(MIN_DIST, Math.min(MAX_DIST, dist * factor));
+
+        zoomInput.value = dist;
+        zoomOut.textContent = Math.round(dist);
+    }, { passive: false });
+
+    // Animation loop.
+    let lastTs = performance.now();
+
+    function tick(ts) {
+        const dt = Math.min(0.1, (ts - lastTs) / 1000);
+        lastTs = ts;
+
+        if (playing) {
+            simTime += dt * speed;
+        }
+
+        drawScene(simTime);
+        timeOut.textContent = simTime.toFixed(2) + ' sim yr';
+
+        requestAnimationFrame(tick);
+    }
+
+    requestAnimationFrame(tick);
+</script>
+</body>
+</html>

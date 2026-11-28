@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Solar System 3D Simulation</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { background: #05060f; overflow: hidden; font-family: Georgia, serif; color: #eee; }
+        #canvas { display: block; width: 100vw; height: 100vh; cursor: grab; }
+        #canvas:active { cursor: grabbing; }
+        #hud {
+            position: fixed; top: 16px; left: 16px; z-index: 2;
+            background: rgba(10,12,30,.65); border: 1px solid rgba(255,255,255,.12);
+            border-radius: 10px; padding: 14px 18px; backdrop-filter: blur(6px);
+            max-width: 280px;
+        }
+        #hud h1 { font-size: 18px; letter-spacing: 2px; color: #ffd97a; margin-bottom: 8px; }
+        #hud p { font-size: 12px; line-height: 1.5; color: #b8bdd6; }
+        #hud label { display: block; font-size: 12px; margin-top: 8px; color: #cfd4ea; }
+        #hud input[type=range] { width: 100%; accent-color: #ffd97a; }
+        #info {
+            position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+            z-index: 2; background: rgba(10,12,30,.65); border: 1px solid rgba(255,255,255,.12);
+            border-radius: 10px; padding: 10px 22px; text-align: center; backdrop-filter: blur(6px);
+            font-size: 13px; color: #dfe3f5;
+        }
+    </style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+
+<div id="hud">
+    <h1>SOLAR SYSTEM</h1>
+    <p>Drag to rotate · Scroll to zoom · Click a planet to focus</p>
+    <label>Time speed: <span id="speedVal">1.0</span>x
+        <input type="range" id="speed" min="0.1" max="20" step="0.1" value="1">
+    </label>
+    <label><input type="checkbox" id="orbits" checked> Show orbit rings</label>
+</div>
+<div id="info">Loading...</div>
+
+<script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    let W, H;
+    function resize() { W = canvas.width = innerWidth; H = canvas.height = innerHeight; }
+    addEventListener('resize', resize); resize();
+
+    // ---------- Scene data ----------
+    const AU = 90; // pixels per AU at zoom 1
+    const planetsData = [
+        { name:'Mercury', a:0.39, r:4,  color:'#b0a49a', period:88,  ecc:0.21, inc:0.03, moons:[] },
+        { name:'Venus',   a:0.72, r:7,  color:'#e0c07a', period:225, ecc:0.01, inc:0.02, moons:[] },
+        { name:'Earth',   a:1.00, r:8,  color:'#4d8fe0', period:365, ecc:0.02, inc:0.0,
+            moons:[{ name:'Moon', dist:22, r:2.5, color:'#c9c9c9', period:27.3 }] },
+        { name:'Mars',    a:1.52, r:6,  color:'#d0653a', period:687, ecc:0.09, inc:0.02,
+            moons:[
+                { name:'Phobos', dist:16, r:1.5, color:'#9a8d7d', period:0.32 },
+                { name:'Deimos', dist:24, r:1.3, color:'#9a8d7d', period:1.26 }
+            ] },
+        { name:'Jupiter', a:5.20, r:22, color:'#d8b184', period:4333, ecc:0.05, inc:0.0,
+            moons:[
+                { name:'Io',     dist:36, r:3,   color:'#e8d060', period:1.77 },
+                { name:'Europa', dist:48, r:2.7, color:'#cfcfd4', period:3.55 },
+                { name:'Ganymede',dist:64, r:3.8, color:'#b8a894', period:7.15 },
+                { name:'Callisto',dist:82, r:3.5, color:'#8d8276', period:16.7 }
+            ] },
+        { name:'Saturn',  a:9.58, r:19, color:'#e3cf9e', period:10759, ecc:0.05, inc:0.0, ring:true,
+            moons:[{ name:'Titan', dist:40, r:4.5, color:'#e0a95c', period:15.9 }] },
+        { name:'Uranus',  a:19.2, r:14, color:'#8fd4d8', period:30687, ecc:0.05, inc:0.08,
+            moons:[{ name:'Titania', dist:32, r:2.6, color:'#aebfc4', period:8.7 }] },
+        { name:'Neptune', a:30.1, r:14, color:'#4d6fe0', period:60190, ecc:0.01, inc:0.0,
+            moons:[{ name:'Triton', dist:34, r:2.8, color:'#c4ccd8', period:5.9 }] }
+    ];
+
+    // deterministic-ish seed phases
+    planetsData.forEach((p,i)=>{ p.phase = Math.random()*Math.PI*2; p.moons.forEach(m=>m.phase=Math.random()*Math.PI*2); });
+
+    // ---------- State ----------
+    let camYaw = 0.7, camPitch = 0.55, zoom = 1.0;
+    let time = 0, last = performance.now();
+    let speed = 1, showOrbits = true;
+    let focusPlanet = null;
+    const center = { x:0, y:0, z:0 }; // world-space anchor (sun or planet)
+
+    // ---------- Starfield ----------
+    const stars = Array.from({length:400},()=>({
+        x:Math.random()*2-1, y:Math.random()*2-1, z:Math.random(),
+        s:Math.random()*1.4+0.3, tw:Math.random()*Math.PI*2
+    }));
+
+    // ---------- Projection ----------
+    function project(p){
+        // rotate by yaw
+        const cy = Math.cos(camYaw), sy = Math.sin(camYaw);
+        let x = p.x*cy - p.z*sy;
+        let z = p.x*sy + p.z*cy;
+        // rotate by pitch
+        const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
+        let y = p.y*cp - z*sp;
+        z = p.y*sp + z*cp;
+        const dist = 900;
+        const scale = dist/(dist + z);
+        return { x: W/2 + x*zoom*scale, y: H/2 - y*zoom*scale, s: scale*zoom, z };
+    }
+
+    function worldToScreen(wx, wy, wz){
+        // focus anchor
+        return project({ x: wx - center.x, y: wy - center.y, z: wz - center.z });
+    }
+
+    // ---------- Drawing helpers ----------
+    function drawSphere(px, py, r, color, light = '#fff'){
+        const g = ctx.createRadialGradient(px - r*0.35, py - r*0.35, r*0.1, px, py, r);
+        g.addColorStop(0, light);
+        g.addColorStop(0.35, color);
+        g.addColorStop(1, '#05060f');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI*2); ctx.fill();
+    }
+
+    function drawSun(px, py, r){
+        const g = ctx.createRadialGradient(px, py, 0, px, py, r*3.2);
+        g.addColorStop(0, 'rgba(255,240,180,1)');
+        g.addColorStop(0.25, 'rgba(255,200,90,0.9)');
+        g.addColorStop(0.5, 'rgba(255,140,40,0.35)');
+        g.addColorStop(1, 'rgba(255,120,30,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(px, py, r*3.2, 0, Math.PI*2); ctx.fill();
+        drawSphere(px, py, r, '#ffbf40', '#fff3c0');
+    }
+
+    // ---------- Update / animate ----------
+    function animate(now){
+        const dt = Math.min((now - last)/1000, 0.05); last = now;
+        time += dt * speed;
+
+        ctx.fillStyle = '#05060f'; ctx.fillRect(0,0,W,H);
+
+        // stars
+        const fade = 1;
+        for(const s of stars){
+            s.tw += dt*2;
+            const tw = 0.5 + 0.5*Math.sin(s.tw);
+            ctx.fillStyle = `rgba(255,255,255,${(0.3+0.7*s.z)*tw*fade})`;
+            ctx.beginPath(); ctx.arc(s.x*W/2+W/2, s.y*H/2+H/2, s.s, 0, Math.PI*2); ctx.fill();
+        }
+
+        // positions
+        const sunPos = {x:0,y:0,z:0};
+        const objects = []; // {sx,sy,r,draw order z}
+        const elements = []; // {z, draw()}
+
+        // focus anchor follows target planet (its current position)
+        if(focusPlanet){
+            const wp = planetPos(focusPlanet, time);
+            center.x = wp.x; center.y = wp.y; center.z = wp.z;
+        }
+
+        // orbit rings
+        if(showOrbits && !focusPlanet){
+            for(const p of planetsData){
+                drawOrbit(p);
+            }
+        }
+
+        // sun
+        const sunScreen = worldToScreen(0,0,0);
+        elements.push({ z: sunScreen.z, draw: ()=>drawSun(sunScreen.x, sunScreen.y, 26*sunScreen.s) });
+
+        // planets
+        const planetPositions = [];
+        for(const p of planetsData){
+            const wp = planetPos(p, time);
+            planetPositions.push({ p, wp });
+            const sc = worldToScreen(wp.x, wp.y, wp.z);
+            const isFocused = focusPlanet === p;
+            elements.push({
+                z: sc.z,
+                draw: ()=>{
+                    const r = Math.max(p.r*sc.s, 1.5);
+                    if(p.ring){
+                        // Saturn rings
+                        ctx.save();
+                        ctx.translate(sc.x, sc.y); ctx.rotate(camYaw*0.3); ctx.scale(1, 0.32);
+                        for(const [ir, rr, col] of [[1.4,2.0,'rgba(210,190,150,0.55)'],[1.8,2.6,'rgba(180,165,130,0.35)']]){
+                            ctx.beginPath(); ctx.arc(0,0,r*rr,0,Math.PI*2);
+                            ctx.arc(0,0,r*ir,0,Math.PI*2,true);
+                            ctx.fillStyle = col; ctx.fill();
+                        }
+                        ctx.restore();
+                    }
+                    drawSphere(sc.x, sc.y, r, p.color);
+                    // label
+                    if(sc.s > 0.35 || isFocused){
+                        ctx.fillStyle = isFocused ? '#ffd97a' : 'rgba(230,235,255,0.85)';
+                        ctx.font = `${Math.max(11, 13*sc.s)}px Georgia`;
+                        ctx.textAlign = 'center';
+                        ctx.fillText(p.name, sc.x, sc.y - r - 10);
+                    }
+                }
+            });
+
+            // moons
+            for(const m of p.moons){
+                const ang = m.phase + time*(2*Math.PI*30/m.period)/365;
+                const mx = wp.x + Math.cos(ang)*m.dist*(isFocused?1:1);
+                const mz = wp.z + Math.sin(ang)*m.dist;
+                const my = wp.y + Math.sin(ang*2)*2;
+                const msc = worldToScreen(mx, my, mz);
+                elements.push({
+                    z: msc.z,
+                    draw: ()=>{
+                        const mr = Math.max(m.r*msc.s, 1.2);
+                        drawSphere(msc.x, msc.y, mr, m.color);
+                        if(isFocused){
+                            ctx.fillStyle = 'rgba(220,225,245,0.75)';
+                            ctx.font = '10px Georgia'; ctx.textAlign = 'center';
+                            ctx.fillText(m.name, msc.x, msc.y - mr - 6);
+                        }
+                    }
+                });
+                // orbit ring for moons when focused
+                if(isFocused && showOrbits){
+                    elements.push({
+                        z: 9999,
+                        draw: ()=>{
+                            ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+                            ctx.lineWidth = 1;
+                            ctx.beginPath();
+                            for(let i=0;i<=64;i++){
+                                const a2 = i/64*Math.PI*2;
+                                const sp = worldToScreen(wp.x+Math.cos(a2)*m.dist, wp.y, wp.z+Math.sin(a2)*m.dist);
+                                i===0 ? ctx.moveTo(sp.x,sp.y) : ctx.lineTo(sp.x,sp.y);
+                            }
+                            ctx.closePath(); ctx.stroke();
+                        }
+                    });
+                }
+            }
+        }
+
+        // sort by depth (farther first)
+        elements.sort((a,b)=>b.z - a.z);
+        for(const e of elements) e.draw();
+
+        // focus info
+        if(focusPlanet){
+            document.getElementById('info').textContent =
+                `${focusPlanet.name} — ${focusPlanet.moons.length ? focusPlanet.moons.map(m=>m.name).join(', ') : 'no moons'} (click empty space to zoom out)`;
+        } else {
+            document.getElementById('info').textContent = `Solar System · t = ${time.toFixed(1)} s · ${planetsData.length} planets`;
+        }
+
+        requestAnimationFrame(animate);
+    }
+
+    function planetPos(p, t){
+        const ang = p.phase + (t * 2 * Math.PI * 30 / p.period) / 365;
+        const dist = p.a * AU * (1 - 0.3); // compressed scale
+        return {
+            x: Math.cos(ang) * dist,
+            y: Math.sin(ang*0.5) * p.inc * 200,
+            z: Math.sin(ang) * dist
+        };
+    }
+
+    function drawOrbit(p){
+        const dist = p.a * AU * 0.7;
+        ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for(let i=0;i<=128;i++){
+            const a = i/128*Math.PI*2;
+            const s = worldToScreen(Math.cos(a)*dist, Math.sin(a*0.5)*p.inc*200, Math.sin(a)*dist);
+            i===0 ? ctx.moveTo(s.x,s.y) : ctx.lineTo(s.x,s.y);
+        }
+        ctx.closePath(); ctx.stroke();
+    }
+
+    // ---------- Input ----------
+    let dragging=false, lx=0, ly=0, dragMoved=0, lastDist=0;
+    canvas.addEventListener('mousedown', e=>{ dragging=true; lx=e.clientX; ly=e.clientY; dragMoved=0; });
+    addEventListener('mousemove', e=>{
+        if(!dragging) return;
+        const dx=e.clientX-lx, dy=e.clientY-ly;
+        dragMoved += Math.abs(dx)+Math.abs(dy);
+        camYaw += dx*0.005;
+        camPitch = Math.max(0.05, Math.min(1.4, camPitch + dy*0.005));
+        lx=e.clientX; ly=e.clientY;
+    });
+    addEventListener('mouseup', e=>{ dragging=false; });
+
+    canvas.addEventListener('wheel', e=>{
+        e.preventDefault();
+        zoom *= (e.deltaY > 0) ? 0.9 : 1.1;
+        zoom = Math.max(0.2, Math.min(8, zoom));
+    }, { passive:false });
+
+    canvas.addEventListener('click', e=>{
+        if(dragMoved > 5) return;
+        const mx=e.clientX, my=e.clientY;
+        let hit=null, best=30;
+        for(const p of planetsData){
+            const wp = planetPos(p, time);
+            const s = worldToScreen(wp.x, wp.y, wp.z);
+            const r = Math.max(p.r*s.s, 6);
+            const d = Math.hypot(s.x-mx, s.y-my);
+            if(d < r+12 && d < best*3){ hit=p; best=d; }
+        }
+        focusPlanet = hit; // click planet to focus, click elsewhere to reset
+    });
+
+    // touch
+    canvas.addEventListener('touchstart', e=>{
+        if(e.touches.length===1){ dragging=true; lx=e.touches[0].clientX; ly=e.touches[0].clientY; dragMoved=0; }
+        if(e.touches.length===2) lastDist = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
+    }, {passive:true});
+    canvas.addEventListener('touchmove', e=>{
+        if(e.touches.length===1 && dragging){
+            const dx=e.touches[0].clientX-lx, dy=e.touches[0].clientY-ly;
+            dragMoved += Math.abs(dx)+Math.abs(dy);
+            camYaw += dx*0.006; camPitch = Math.max(0.05, Math.min(1.4, camPitch+dy*0.006));
+            lx=e.touches[0].clientX; ly=e.touches[0].clientY;
+        } else if(e.touches.length===2){
+            const d = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
+            if(lastDist>0) zoom = Math.max(0.2, Math.min(8, zoom * d/lastDist));
+            lastDist = d;
+        }
+    }, {passive:true});
+    canvas.addEventListener('touchend', ()=>{ dragging=false; lastDist=0; });
+
+    // HUD
+    const speedInput = document.getElementById('speed');
+    speedInput.addEventListener('input', ()=>{ speed=parseFloat(speedInput.value); document.getElementById('speedVal').textContent=speed.toFixed(1); });
+    document.getElementById('orbits').addEventListener('change', e=>showOrbits=e.target.checked);
+
+    // initial starfield-ish center
+    center.x = 0; center.y = 0; center.z = 0;
+    requestAnimationFrame(animate);
+</script>
+</body>
+</html>
