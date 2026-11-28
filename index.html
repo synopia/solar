@@ -4,8 +4,8 @@
     <style>
         html, body {
             margin: 0;
-            height: 100%;
-            overflow: hidden;
+            min-height: 100%;
+            overflow-y: auto;
             background: #02040a;
             font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
             color: #dfe6f0;
@@ -39,21 +39,21 @@
             <ul>
                 <li><a href="https://huggingface.co/Qwen/Qwen3.6-35B-A3B">Qwen3.6-35B-A3B-Q4_K_M</a></li>
                 <li>CPU+GPU (<code>--n-cpu-moe 20</code>)</li>
-                <li>6900 tokens, 3min 26s, 33.38t/s)</li>
+                <li>local: 6900 tokens, 3min 26s, 33.38t/s)</li>
             </ul>
         </li>
         <li><a href="solar-system-qwen-3.8.html">Qwen 3.8</a> - (16GB)
             <ul>
                 <li><a href="https://huggingface.co/Qwen/Qwen3.8-27B">Qwen3.8-27B-UD-Q4_K_M</a></li>
                 <li>CPU only</li>
-                <li>7500 tokens, 39min 37s, 3.14t/s</li>
+                <li>local: 7500 tokens, 39min 37s, 3.14t/s</li>
             </ul>
         </li>
         <li><a href="solar-system-qwen-3.8-Q4.html">Qwen 3.8</a> - (20GB)
             <ul>
                 <li><a href="https://huggingface.co/oracomputing/Qwen3.8-27B-GGUF">Qwen3.8-27B-GGUF, Q4</a></li>
                 <li>GPU only</li>
-                <li>7500 tokens, 2min 30s, 49.25/s</li>
+                <li>killeen: 7500 tokens, 2min 30s, 49.25/s</li>
             </ul>
         </li>
         <li><a href="solar-system-bonsai.html">Bonsai 2</a> - (7.2GB)
@@ -61,7 +61,7 @@
                 <li><a href="https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf">Ternary-Bonsai-2-27B-PQ2_0</a>
                 </li>
                 <li>GPU only</li>
-                <li>24k tokens, 9m 11s, 42t/s</li>
+                <li>local: 24k tokens, 9m 11s, 42t/s</li>
                 <li>needed to fix a few simple errors</li>
             </ul>
         </li>
@@ -70,7 +70,7 @@
                 <li><a href="https://github.com/Niko1221/Strata">Strata / Qwen Coder</a>
                 </li>
                 <li>GPU only, MoE</li>
-                <li>53.4k tokens, 10m 30s, 97.7t/s</li>
+                <li>killeen: 53.4k tokens, 10m 30s, 97.7t/s</li>
                 <li>needed to fix a few errors</li>
             </ul>
         </li>
@@ -78,38 +78,46 @@
             <ul>
                 <li><a href="https://thinkingmachines.ai/news/inkling-2-mini/">Inkling</a></li>
                 <li>GPU, MoE</li>
-                <li>6082 tokens, 105t/s, Thinking: 1.4s</li>
-                <li></li>
+                <li>killeen: 6082 tokens, 105t/s, Thinking: 1.4s</li>
             </ul>
         </li>
         <li><a href="solar-system-inkling-s20-med.html">Inkling S20 MED</a> - (~20GB)
             <ul>
                 <li><a href="https://thinkingmachines.ai/news/inkling-2-mini/">Inkling</a></li>
                 <li>GPU, MoE</li>
-                <li>12711 tokens, 103.7t/s, Thinking: 38.7s</li>
-                <li></li>
+                <li>killeen: 12711 tokens, 103.7t/s, Thinking: 38.7s</li>
             </ul>
         </li>
         <li><a href="solar-system-inkling-s20-high.html">Inkling S20 HIGH</a> - (~20GB)
             <ul>
                 <li><a href="https://thinkingmachines.ai/news/inkling-2-mini/">Inkling</a></li>
                 <li>GPU, MoE</li>
-                <li>22525 tokens, 101.6t/s, Thinking: 78.3ss</li>
-                <li></li>
+                <li>killeen: 22525 tokens, 101.6t/s, Thinking: 78.3ss</li>
             </ul>
         </li>
     </ul>
 </div>
-<div style="padding: 20px">
-    System
-    <ul>
-        <li>AMD Ryzen 7 9800X3D</li>
-        <li>AMD Radeon RX 7800 XT (16GB)</li>
-        <li>32 GB RAM</li>
-        <li>NixOS 26.11 (Zokor) x86_64</li>
-        <li>Linux 7.2.4-cachyos-lto</li>
-    </ul>
-
+<div style="display: flex; flex-wrap: wrap; gap: 20px; padding: 20px; box-sizing: border-box;">
+    <div style="flex: 1 1 300px; border: 1px solid #ffd27a30; padding: 10px; border-radius: 6px;">
+        System (local)
+        <ul>
+            <li>AMD Ryzen 7 9800X3D</li>
+            <li>AMD Radeon RX 7800 XT (16GB)</li>
+            <li>32 GB RAM</li>
+            <li>NixOS 26.11 (Zokor) x86_64</li>
+            <li>Kernel 7.2.4-cachyos-lto</li>
+        </ul>
+    </div>
+    <div style="flex: 1 1 300px; border: 1px solid #ffd27a30; padding: 10px; border-radius: 6px;">
+        System (killeen)
+        <ul>
+            <li>AMD Ryzen 9 3900X</li>
+            <li>NVIDIA GeForce RTX 4090 (24GB)</li>
+            <li>128 GB RAM</li>
+            <li>Linux Mint 22.3</li>
+            <li>Kernel 7.0.0-34-generic</li>
+        </ul>
+    </div>
 </div>
 </body>
 </html>
